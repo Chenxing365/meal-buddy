@@ -7,6 +7,7 @@ import com.distributed.base.entity.UserPreference;
 import com.distributed.base.repository.DishRepository;
 import com.distributed.base.repository.RecommendLogRepository;
 import com.distributed.base.repository.UserPreferenceRepository;
+import com.distributed.base.retrieval.ChatTreeIndexer;
 import com.distributed.base.service.impl.RecommendServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,6 +52,9 @@ class RecommendServiceTest {
     private RedisTemplate<String, Object> redisTemplate;
 
     @Mock
+    private ChatTreeIndexer chatTreeIndexer;
+
+    @Mock
     private ValueOperations<String, String> stringValueOperations;
 
     @Mock
@@ -66,7 +70,8 @@ class RecommendServiceTest {
                 dishRepository,
                 userPreferenceRepository,
                 stringRedisTemplate,
-                redisTemplate
+                redisTemplate,
+                chatTreeIndexer
         );
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         lenient().when(redisTemplate.opsForList()).thenReturn(listOperations);
@@ -181,5 +186,6 @@ class RecommendServiceTest {
         String chatKey = "ai:chat:history:" + userId;
         verify(listOperations, times(2)).rightPush(eq(chatKey), any());
         verify(listOperations).trim(eq(chatKey), eq(-20L), eq(-1L));
+        verify(chatTreeIndexer).appendTurn(userId, message, aiReply);
     }
 }

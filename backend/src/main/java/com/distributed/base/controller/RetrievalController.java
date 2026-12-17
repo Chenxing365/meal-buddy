@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Slf4j
 @RestController
+@ConditionalOnProperty(name = "meal-buddy.agent.engine", havingValue = "langchain4j")
 @RequestMapping("/api/retrieval")
 @RequiredArgsConstructor
 @Tag(name = "检索层预览接口", description = "TreeRAG 主链 + 叶子层 Naive 检索 + GraphRAG 旁路的链路预览")
