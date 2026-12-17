@@ -5,6 +5,7 @@ import com.distributed.base.entity.Dish;
 import com.distributed.base.entity.RecommendLog;
 import com.distributed.base.entity.UserPreference;
 import com.distributed.base.repository.DishRepository;
+import com.distributed.base.repository.PreferenceWriter;
 import com.distributed.base.repository.RecommendLogRepository;
 import com.distributed.base.repository.UserPreferenceRepository;
 import com.distributed.base.retrieval.ChatTreeIndexer;
@@ -18,8 +19,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -46,16 +45,13 @@ class RecommendServiceTest {
     private UserPreferenceRepository userPreferenceRepository;
 
     @Mock
-    private StringRedisTemplate stringRedisTemplate;
+    private PreferenceWriter preferenceWriter;
 
     @Mock
     private RedisTemplate<String, Object> redisTemplate;
 
     @Mock
     private ChatTreeIndexer chatTreeIndexer;
-
-    @Mock
-    private ValueOperations<String, String> stringValueOperations;
 
     @Mock
     private ListOperations<String, Object> listOperations;
@@ -69,30 +65,24 @@ class RecommendServiceTest {
                 recommendLogRepository,
                 dishRepository,
                 userPreferenceRepository,
-                stringRedisTemplate,
+                preferenceWriter,
                 redisTemplate,
                 chatTreeIndexer
         );
-        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         lenient().when(redisTemplate.opsForList()).thenReturn(listOperations);
     }
 
     @Test
-    @DisplayName("测试模式切换与获取：正确写入并读取 Redis 键 recommend:mode:{userId}")
+    @DisplayName("推荐模式写入 MongoDB 并从持久偏好读取")
     void testSwitchModeAndGetMode() {
         String userId = "u_test_100";
+        recommendService.switchMode(userId, "slim");
+        verify(preferenceWriter).update(eq(userId), argThat(dto -> "slim".equals(dto.getRecommendMode())));
 
         when(userPreferenceRepository.findByUserId(userId)).thenReturn(Optional.of(
-                UserPreference.builder().userId(userId).recommendMode("normal").build()
+                UserPreference.builder().userId(userId).recommendMode("slim").build()
         ));
-
-        recommendService.switchMode(userId, "slim");
-
-        verify(stringValueOperations).set("recommend:mode:" + userId, "slim");
-
-        when(stringValueOperations.get("recommend:mode:" + userId)).thenReturn("slim");
-        String currentMode = recommendService.getCurrentMode(userId);
-        assertEquals("slim", currentMode);
+        assertEquals("slim", recommendService.getCurrentMode(userId));
     }
 
     @Test
@@ -101,7 +91,7 @@ class RecommendServiceTest {
         String userId = "u_test_100";
         String mode = "slim";
 
-        when(stringValueOperations.get("recommend:mode:" + userId)).thenReturn(mode);
+        when(userPreferenceRepository.findByUserId(userId)).thenReturn(Optional.of(UserPreference.builder().recommendMode(mode).build()));
 
         DishResponse lowCalDish = DishResponse.builder()
                 .id("d_low_1")

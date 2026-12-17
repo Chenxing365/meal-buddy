@@ -4,6 +4,9 @@
 # ============================================================
 
 spring:
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+
   application:
     name: distributed-base
 
@@ -93,6 +96,12 @@ security:
 
 # ── AI 智能体引擎配置（M3 AI 推荐域）─────────────────────────
 meal-buddy:
+  favorites:
+    import-legacy-redis: ${IMPORT_LEGACY_REDIS_FAVORITES:false}
+  trade:
+    jdbc-url: ${MYSQL_TRADE_JDBC_URL:jdbc:mysql://127.0.0.1:3307/meal_buddy_trade}
+    username: ${MYSQL_TRADE_USERNAME:meal_buddy}
+    password: ${MYSQL_TRADE_PASSWORD:}
   agent:
     engine: spring-ai                      # LangChain4j 需显式设为 langchain4j
 
