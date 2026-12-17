@@ -125,7 +125,14 @@
       </view>
     </view>
 
-    <!-- 推荐失败/未登录提示 -->
+    <!-- 推荐加载失败提示（已登录但超时/异常） -->
+    <view v-else-if="recommendFailed" class="recommend-placeholder food-card">
+      <text class="placeholder-icon">⚠️</text>
+      <text class="placeholder-text">推荐加载超时或失败，请点击重试</text>
+      <button class="btn-login-hint" @tap="fetchRecommendations">重新加载</button>
+    </view>
+
+    <!-- 未登录提示 -->
     <view v-else class="recommend-placeholder food-card">
       <text class="placeholder-icon">🤖</text>
       <text class="placeholder-text">登录后 AI 将根据你的口味与卡路里目标精准推荐</text>
@@ -177,7 +184,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { getMerchantList, type MerchantInfo } from '@/api/merchant'
 import { getUserInfo } from '@/api/user'
 import {
@@ -196,11 +204,13 @@ const isAdmin = ref(false)
 const merchantList = ref<MerchantInfo[]>([])
 const activeMode = ref<'slim' | 'normal' | 'indulge'>('normal')
 const recommendData = ref<RecommendResponse | null>(null)
+const recommendFailed = ref(false)
 const feedbackState = ref<number>(0)
 // 商户 ID → 商户名 映射，用于推荐菜品上展示商户标签
 const merchantMap = ref<Record<string, string>>({})
 
-onMounted(async () => {
+// tabBar 页面常驻，每次展示都按当前登录账号重新拉取，避免切换账号后残留旧状态
+onShow(async () => {
   await loadMode()
   // 并行拉取商家列表 + AI 推荐 + 当前角色（联调看板仅管理员可见）
   await Promise.all([fetchMerchants(), fetchRecommendations(), loadRole()])
@@ -209,9 +219,11 @@ onMounted(async () => {
 
 async function loadRole() {
   try {
-    const res = await getUserInfo()
+    const res = await getUserInfo({ showError: false })
     isAdmin.value = res.data?.role === 9
-  } catch (e) { /* 未登录静默 */ }
+  } catch (e) {
+    isAdmin.value = false
+  }
 }
 
 async function loadMode() {
@@ -237,15 +249,21 @@ async function switchMode(mode: 'slim' | 'normal' | 'indulge') {
 
 async function fetchRecommendations() {
   loadingRecommend.value = true
+  recommendFailed.value = false
   feedbackState.value = 0
   try {
     const res = await getRecommendList()
     if (res.data) {
       recommendData.value = res.data
       buildMerchantMap()
+    } else {
+      recommendData.value = null
+      recommendFailed.value = true
     }
   } catch (e) {
     recommendData.value = null
+    // 仅登录失效/未登录时才落到“去登录”占位，超时等异常展示可重试提示
+    recommendFailed.value = (e as Error).message !== 'Unauthorized'
   } finally {
     loadingRecommend.value = false
   }

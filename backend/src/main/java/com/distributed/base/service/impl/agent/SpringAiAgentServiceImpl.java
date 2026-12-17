@@ -17,6 +17,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -184,6 +187,7 @@ public class SpringAiAgentServiceImpl implements MealBuddyAgentService {
                         2. 推荐菜品必须且只能从上述清单中选取，禁止编造清单外的菜名、价格或门店。
                         3. 你无法查看图片、无法获取定位、也无法访问外部平台菜单；用户要求截图或定位时，直接说明不支持，并引导其在平台内查看。
                         4. 不要声称“看不到菜单”，也不要要求用户提供截图、店名或定位——菜单信息已在清单中，为空时直接说明当前无在售菜品。
+                        5. 清单中的“售价”即平台实际展示价格（有会员价时已是会员价），报价必须使用“售价”；括号内的“原价”仅作参考，不得作为售价报给用户。
                         """,
                         modeDesc,
                         preference != null && preference.getCalorieLimit() != null ? preference.getCalorieLimit() : 800,
@@ -213,33 +217,47 @@ public class SpringAiAgentServiceImpl implements MealBuddyAgentService {
     /**
      * 结合大模型为候选菜品生成生动有说服力的个性化推荐理由（带本地降级）
      */
+    /** 推荐理由由大模型生成，设置上限避免模型响应过慢拖垮推荐接口 */
+    private static final long AI_REASON_TIMEOUT_SECONDS = 15;
+
     private String generateAiMatchReason(List<Dish> dishes, String mode, UserPreference preference, String fallbackReason) {
         if (chatClient == null || dishes.isEmpty()) {
             return fallbackReason;
         }
 
+        String systemPrompt = """
+                你是【恰饭啦】AI美食推荐官。根据用户当前模式和入选的精选菜品，生成一段 50 字以内、具有强烈食欲感与专业营养依据的推荐语。
+                格式要求：以【AI某某推荐】开头，语气亲切热情。
+                """;
+
+        CompletableFuture<String> future = null;
         try {
             String dishSummary = dishes.stream()
                     .map(d -> String.format("%s(%d大卡)", d.getName(), d.getCalorie() != null ? d.getCalorie() : 0))
                     .collect(Collectors.joining("、"));
 
-            String systemPrompt = """
-                    你是【恰饭啦】AI美食推荐官。根据用户当前模式和入选的精选菜品，生成一段 50 字以内、具有强烈食欲感与专业营养依据的推荐语。
-                    格式要求：以【AI某某推荐】开头，语气亲切热情。
-                    """;
-
             String userPrompt = String.format("用户模式：%s，候选菜品：%s。请给出推荐语：", mode, dishSummary);
+            String finalUserPrompt = userPrompt;
 
-            String reason = chatClient.prompt()
+            future = CompletableFuture.supplyAsync(() -> chatClient.prompt()
                     .system(systemPrompt)
-                    .user(userPrompt)
+                    .user(finalUserPrompt)
                     .call()
-                    .content();
+                    .content());
 
+            String reason = future.get(AI_REASON_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (StringUtils.hasText(reason)) {
                 return reason.trim();
             }
+        } catch (TimeoutException e) {
+            if (future != null) {
+                future.cancel(true);
+            }
+            log.warn("[SpringAiAgent] 生成推荐理由超时（>{}s），启用模板理由", AI_REASON_TIMEOUT_SECONDS);
         } catch (Exception e) {
+            if (future != null) {
+                future.cancel(true);
+            }
             log.warn("[SpringAiAgent] 生成推荐理由时 LLM 调用异常，启用模板理由: {}", e.getMessage());
         }
 
@@ -281,13 +299,28 @@ public class SpringAiAgentServiceImpl implements MealBuddyAgentService {
             return "（无在售菜品）";
         }
         return servingDishes.stream()
-                .map(d -> String.format("- %s | 门店:%s | %s元 | %s大卡 | 口味:%s",
+                .map(d -> String.format("- %s | 门店:%s | %s | %s大卡 | 口味:%s",
                         d.getName(),
                         resolveMerchantName(d, merchantIndex) != null ? resolveMerchantName(d, merchantIndex) : "平台自营",
-                        d.getPrice() != null ? d.getPrice() : "-",
+                        formatPriceForPrompt(d),
                         d.getCalorie() != null ? d.getCalorie() : "-",
                         d.getFlavorTags() != null && !d.getFlavorTags().isEmpty() ? String.join("/", d.getFlavorTags()) : "-"))
                 .collect(Collectors.joining("\n"));
+    }
+
+    /**
+     * 与大模型对话口径保持与前端展示价一致：会员价有效且低于原价时作为售价，原价仅作参考
+     */
+    private String formatPriceForPrompt(Dish dish) {
+        Double price = dish.getPrice();
+        Double memberPrice = dish.getMemberPrice();
+        boolean hasMemberDeal = memberPrice != null && memberPrice > 0 && (price == null || memberPrice < price);
+        if (hasMemberDeal) {
+            return price != null
+                    ? String.format("售价:%s元(原价:%s元)", memberPrice, price)
+                    : String.format("售价:%s元", memberPrice);
+        }
+        return price != null ? String.format("售价:%s元", price) : "售价:-";
     }
 
     private boolean hasAllergyConflict(Dish dish, List<String> allergyTags) {

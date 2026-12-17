@@ -77,13 +77,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { getUserOrders, type OrderInfo } from '@/api/order'
 
 const loading = ref(false)
 const orderList = ref<OrderInfo[]>([])
 
-onMounted(async () => {
+// tabBar 页面常驻，每次展示按当前账号刷新订单，避免切换账号/登录后仍显示旧数据或未登录提示
+onShow(async () => {
   await fetchOrders()
 })
 
@@ -91,11 +93,12 @@ async function fetchOrders() {
   loading.value = true
   try {
     const res = await getUserOrders({ size: 20 })
-    if (res.data?.content) {
-      orderList.value = res.data.content
-    }
+    orderList.value = res.data?.content || []
   } catch (e) {
-    uni.showToast({ title: '加载订单失败，请先登录', icon: 'none' })
+    orderList.value = []
+    if ((e as Error).message !== 'Unauthorized') {
+      uni.showToast({ title: '加载订单失败，请稍后重试', icon: 'none' })
+    }
   } finally {
     loading.value = false
   }

@@ -83,7 +83,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, nextTick } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { chatWithAi, getChatHistory, type AiChatMessage } from '@/api/recommend'
 
 const messages = ref<AiChatMessage[]>([])
@@ -92,7 +93,7 @@ const sending = ref(false)
 const scrollTop = ref(99999)
 const keyboardHeight = ref(0)
 
-onMounted(async () => {
+onShow(async () => {
   await fetchHistory()
 })
 
@@ -102,9 +103,12 @@ async function fetchHistory() {
     if (res.data && Array.isArray(res.data)) {
       messages.value = res.data
       scrollToBottom()
+    } else {
+      messages.value = []
     }
   } catch (e) {
-    // 未登录静默
+    // 未登录或登录失效：清空上一账号残留会话
+    messages.value = []
   }
 }
 

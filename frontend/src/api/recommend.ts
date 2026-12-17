@@ -30,8 +30,11 @@ export function switchRecommendMode(mode: 'slim' | 'normal' | 'indulge') {
   return http.post<string>('/api/recommend/mode', { mode })
 }
 
+// AI 推荐/对话需同步调用大模型，单独放宽前端超时，避免模型响应较慢时被误报为网络异常
+const AI_TIMEOUT = 60000
+
 export function getRecommendList() {
-  return http.get<RecommendResponse>('/api/recommend/list')
+  return http.get<RecommendResponse>('/api/recommend/list', undefined, { timeout: AI_TIMEOUT })
 }
 
 export function submitRecommendFeedback(logId: string, feedback: number) {
@@ -43,7 +46,7 @@ export function getRecommendHistory(params?: { page?: number; size?: number }) {
 }
 
 export function chatWithAi(message: string) {
-  return http.post<AiChatResponse>('/api/ai/chat', { message })
+  return http.post<AiChatResponse>('/api/ai/chat', { message }, { timeout: AI_TIMEOUT })
 }
 
 export function getChatHistory() {

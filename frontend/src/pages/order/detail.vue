@@ -114,6 +114,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { getOrderDetail, type OrderResponse } from '@/api/order'
 
 const orderId = ref('')
@@ -128,6 +129,13 @@ onMounted(async () => {
 
   if (orderId.value) {
     await fetchDetail()
+  }
+})
+
+// 返回/切换账号后重新拉取当前订单，避免展示旧账号缓存
+onShow(() => {
+  if (orderId.value) {
+    fetchDetail()
   }
 })
 
