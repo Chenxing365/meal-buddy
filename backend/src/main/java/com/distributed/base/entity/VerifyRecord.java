@@ -6,7 +6,6 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.Id;
-import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
@@ -14,9 +13,9 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 到店自提/堂食核销记录文档实体
+ * 到店自提/堂食核销记录
  *
- * <p>对应 MongoDB 集合：{@code verify_records}
+ * <p>正常核销写入 MySQL。MongoDB 映射仅供历史数据导入。
  */
 @Data
 @Builder
@@ -32,12 +31,10 @@ public class VerifyRecord implements Serializable {
     private String id;
 
     /** 关联订单 ID（唯一索引，一单仅能核销一次） */
-    @Indexed(unique = true)
     @Field("order_id")
     private String orderId;
 
     /** 执行核销的商家门店 ID */
-    @Indexed
     @Field("merchant_id")
     private String merchantId;
 

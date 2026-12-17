@@ -6,6 +6,7 @@ import com.distributed.base.entity.RecommendLog;
 import com.distributed.base.entity.UserPreference;
 import com.distributed.base.exception.BusinessException;
 import com.distributed.base.repository.DishRepository;
+import com.distributed.base.repository.PreferenceWriter;
 import com.distributed.base.repository.RecommendLogRepository;
 import com.distributed.base.repository.UserPreferenceRepository;
 import com.distributed.base.retrieval.ChatTreeIndexer;
@@ -17,7 +18,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -39,11 +39,10 @@ public class RecommendServiceImpl implements RecommendService {
     private final RecommendLogRepository recommendLogRepository;
     private final DishRepository dishRepository;
     private final UserPreferenceRepository userPreferenceRepository;
-    private final StringRedisTemplate stringRedisTemplate;
+    private final PreferenceWriter preferenceWriter;
     private final RedisTemplate<String, Object> redisTemplate;
     private final ChatTreeIndexer chatTreeIndexer;
 
-    public static final String KEY_RECOMMEND_MODE_PREFIX = "recommend:mode:";
     public static final String KEY_AI_CHAT_HISTORY_PREFIX = "ai:chat:history:";
 
     @Override
@@ -54,30 +53,15 @@ public class RecommendServiceImpl implements RecommendService {
 
         log.info("[RecommendService] 用户切换推荐模式: userId={}, mode={}", userId, mode);
 
-        // 1. 同步写入 Redis 缓存
-        stringRedisTemplate.opsForValue().set(KEY_RECOMMEND_MODE_PREFIX + userId, mode);
-
-        // 2. 异步/同步持久化至用户偏好表
-        userPreferenceRepository.findByUserId(userId).ifPresent(p -> {
-            p.setRecommendMode(mode);
-            userPreferenceRepository.save(p);
-        });
+        preferenceWriter.update(userId, UserPreferenceDto.builder().recommendMode(mode).build());
     }
 
     @Override
     public String getCurrentMode(String userId) {
-        String cachedMode = stringRedisTemplate.opsForValue().get(KEY_RECOMMEND_MODE_PREFIX + userId);
-        if (StringUtils.hasText(cachedMode)) {
-            return cachedMode;
-        }
-
-        UserPreference preference = userPreferenceRepository.findByUserId(userId).orElse(null);
-        String mode = preference != null && StringUtils.hasText(preference.getRecommendMode())
-                ? preference.getRecommendMode()
-                : "normal";
-
-        stringRedisTemplate.opsForValue().set(KEY_RECOMMEND_MODE_PREFIX + userId, mode);
-        return mode;
+        return userPreferenceRepository.findByUserId(userId)
+                .map(UserPreference::getRecommendMode)
+                .filter(StringUtils::hasText)
+                .orElse("normal");
     }
 
     @Override

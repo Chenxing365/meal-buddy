@@ -28,6 +28,8 @@ networks:
 
 # ── 数据卷：持久化存储 ───────────────────────────────────────────
 volumes:
+  mysql-trade-data:
+    driver: local
   mongo-data:
     driver: local
   redis-data:
@@ -36,6 +38,22 @@ volumes:
     driver: local
 
 services:
+  mysql-trade:
+    image: mysql:8.0
+    profiles: ["trade"]
+    restart: unless-stopped
+    networks:
+      - dev-net
+    ports:
+      - "127.0.0.1:3307:3306"
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: meal_buddy_trade
+      MYSQL_USER: ${MYSQL_TRADE_USERNAME:-meal_buddy}
+      MYSQL_PASSWORD: ${MYSQL_TRADE_PASSWORD:-}
+    volumes:
+      - mysql-trade-data:/var/lib/mysql
+      - ./backend/src/main/resources/db/trade-schema.sql:/docker-entrypoint-initdb.d/01-trade.sql:ro
 
   # ── MongoDB 7.x ────────────────────────────────────────────────
   mongodb:

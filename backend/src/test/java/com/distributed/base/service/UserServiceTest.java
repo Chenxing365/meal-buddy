@@ -8,6 +8,8 @@ import com.distributed.base.dto.UserResponse;
 import com.distributed.base.entity.User;
 import com.distributed.base.entity.UserPreference;
 import com.distributed.base.exception.BusinessException;
+import com.distributed.base.repository.FavoriteRepository;
+import com.distributed.base.repository.PreferenceWriter;
 import com.distributed.base.repository.UserPreferenceRepository;
 import com.distributed.base.repository.UserRepository;
 import com.distributed.base.service.impl.UserServiceImpl;
@@ -18,11 +20,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -46,10 +45,10 @@ class UserServiceTest {
     private UserPreferenceRepository userPreferenceRepository;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private PreferenceWriter preferenceWriter;
 
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private FavoriteRepository favorites;
 
     private PasswordEncoder passwordEncoder;
     private AesUtil aesUtil;
@@ -68,10 +67,10 @@ class UserServiceTest {
                 passwordEncoder,
                 aesUtil,
                 jwtUtil,
-                redisTemplate
+                preferenceWriter,
+                favorites
         );
 
-        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
 
     @Test
@@ -193,8 +192,13 @@ class UserServiceTest {
                 .calorieLimit(800)
                 .build();
 
-        when(userPreferenceRepository.findByUserId(userId)).thenReturn(Optional.of(existing));
-        when(userPreferenceRepository.save(any(UserPreference.class))).thenAnswer(i -> i.getArgument(0));
+        when(preferenceWriter.update(eq(userId), any(UserPreferenceDto.class))).thenAnswer(invocation -> {
+            UserPreferenceDto request = invocation.getArgument(1);
+            existing.setRecommendMode(request.getRecommendMode());
+            existing.setFlavorTags(request.getFlavorTags());
+            existing.setCalorieLimit(request.getCalorieLimit());
+            return existing;
+        });
 
         UserPreferenceDto updateReq = UserPreferenceDto.builder()
                 .recommendMode("slim")
@@ -208,6 +212,6 @@ class UserServiceTest {
         assertEquals("slim", result.getRecommendMode());
         assertEquals(500, result.getCalorieLimit());
         assertEquals(List.of("清淡", "少油"), result.getFlavorTags());
-        verify(userPreferenceRepository).save(any(UserPreference.class));
+        verify(preferenceWriter).update(userId, updateReq);
     }
 }
