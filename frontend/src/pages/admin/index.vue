@@ -228,7 +228,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import {
   getAdminMerchants,
   approveMerchant,
@@ -432,7 +433,7 @@ function formatTime(isoStr?: string) {
   return isoStr.replace('T', ' ').slice(0, 16)
 }
 
-onMounted(() => {
+onShow(() => {
   fetchMerchants()
   fetchUsers()
 })

@@ -92,7 +92,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { getMerchantDashboard, verifyOrder, getMerchantOrders, type MerchantDashboard } from '@/api/merchant'
 
 const dashboard = ref<MerchantDashboard | null>(null)
@@ -100,7 +101,7 @@ const orders = ref<any[]>([])
 const inputCode = ref('')
 const verifying = ref(false)
 
-onMounted(async () => {
+onShow(async () => {
   await fetchDashboard()
 })
 
@@ -113,9 +114,13 @@ async function fetchDashboard() {
     const orderRes = await getMerchantOrders({ size: 10 })
     if (orderRes.data?.content) {
       orders.value = orderRes.data.content
+    } else {
+      orders.value = []
     }
   } catch (e) {
-    uni.showToast({ title: '获取商家数据失败，请确认是否为已认证商家账号', icon: 'none' })
+    // 切换账号或未登录：清空上一账号残留数据
+    dashboard.value = null
+    orders.value = []
   }
 }
 

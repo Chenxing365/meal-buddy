@@ -37,6 +37,14 @@ frontend/.hbuilderx/
 .env.local
 backend/src/main/resources/application-local.yml
 backend/src/main/resources/*-local.yml
+backend/src/main/resources/*.local_bak
+
+# ── 本地/服务器部署脚本与备份（含服务器地址、口令等，严禁提交）──────────
+deploy/remote/
+deploy/remote_exec.py
+deploy/docker-compose.prod.yml
+deploy/systemd/meal-buddy.service
+deploy/nginx/meal-buddy.conf
 
 # ── Docker 数据卷（本地生成）─────────────────────────────────
 mongo-data/

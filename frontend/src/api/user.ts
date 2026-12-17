@@ -1,4 +1,10 @@
-import { http, setToken, clearToken } from '@/utils/request'
+import {
+  http,
+  setToken,
+  markManualLogin,
+  markLoggedOut,
+  type RequestOptions
+} from '@/utils/request'
 
 export interface UserInfo {
   id: string
@@ -29,18 +35,25 @@ export async function register(data: { username: string; password: string; nickn
   return res
 }
 
-export async function login(data: { username: string; password: string }) {
-  // 后端 LoginResponse 字段为 accessToken / refreshToken / user
+/** 仅发起登录请求，不写入本地 token（供自动登录做竞态校验后自行落盘） */
+export async function requestLogin(data: { username: string; password: string }) {
   const res = await http.post<{ accessToken: string; refreshToken: string; user: UserInfo }>('/api/user/login', data)
   if (!res.success || !res.data?.accessToken) {
     throw new Error(res.message || '用户名或密码错误')
   }
-  setToken(res.data.accessToken)
   return res
 }
 
-export function getUserInfo() {
-  return http.get<UserInfo>('/api/user/info')
+export async function login(data: { username: string; password: string }) {
+  const res = await requestLogin(data)
+  // 手动登录：递增会话版本号，避免启动时在途的自动登录结果覆盖当前账号
+  markManualLogin()
+  setToken(res.data!.accessToken)
+  return res
+}
+
+export function getUserInfo(options?: Partial<RequestOptions>) {
+  return http.get<UserInfo>('/api/user/info', undefined, options)
 }
 
 export function updateUserInfo(data: { nickname?: string; avatar?: string }) {
@@ -56,6 +69,6 @@ export function updateUserPreferences(data: Partial<UserPreferences>) {
 }
 
 export function logout() {
-  clearToken()
+  markLoggedOut()
 }
 
