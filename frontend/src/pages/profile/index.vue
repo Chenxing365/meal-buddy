@@ -166,7 +166,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { 
   login, 
   register, 
@@ -202,19 +203,24 @@ const preferences = ref<UserPreferences>({
 const flavorTagsInput = ref('')
 const allergyTagsInput = ref('')
 
-onMounted(async () => {
+// 每次切回“我的”都重新校验当前登录态，避免展示过期账号信息
+onShow(async () => {
   await checkLogin()
 })
 
 async function checkLogin() {
   try {
-    const res = await getUserInfo()
+    const res = await getUserInfo({ showError: false })
     if (res.data) {
       userInfo.value = res.data
       isLoggedIn.value = true
       await fetchPreferences()
+    } else {
+      userInfo.value = null
+      isLoggedIn.value = false
     }
   } catch (e) {
+    userInfo.value = null
     isLoggedIn.value = false
   }
 }

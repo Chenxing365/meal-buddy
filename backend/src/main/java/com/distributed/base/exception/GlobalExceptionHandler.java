@@ -50,7 +50,10 @@ public class GlobalExceptionHandler {
         body.put("message", e.getMessage());
         body.put("timestamp", LocalDateTime.now().toString());
 
-        return ResponseEntity.status(e.getCode() >= 400 && e.getCode() < 500 ? HttpStatus.BAD_REQUEST : HttpStatus.INTERNAL_SERVER_ERROR).body(body);
+        HttpStatus status = e.getCode() == 401
+                ? HttpStatus.UNAUTHORIZED
+                : (e.getCode() >= 400 && e.getCode() < 500 ? HttpStatus.BAD_REQUEST : HttpStatus.INTERNAL_SERVER_ERROR);
+        return ResponseEntity.status(status).body(body);
     }
 
     /**

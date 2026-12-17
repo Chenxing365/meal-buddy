@@ -26,6 +26,14 @@ BASE_URL = ''
 // #endif
 
 // ── Token 工具函数 ────────────────────────────────────────────────
+const LOGGED_OUT_KEY = '__auth_logged_out__'
+
+/**
+ * 会话版本号：每次「手动登录 / 退出登录」递增，
+ * 用于阻止启动时仍在途的自动登录结果覆盖用户刚完成的手动操作。
+ */
+let authEpoch = 0
+
 function getToken(): string | null {
   try {
     return uni.getStorageSync('__access_token__') || null
@@ -40,6 +48,31 @@ function setToken(token: string): void {
 
 function clearToken(): void {
   uni.removeStorageSync('__access_token__')
+}
+
+function getAuthEpoch(): number {
+  return authEpoch
+}
+
+/** 手动登录成功：递增会话版本号并清除「主动退出」标记 */
+function markManualLogin(): void {
+  authEpoch++
+  uni.removeStorageSync(LOGGED_OUT_KEY)
+}
+
+/** 主动退出登录：清 token、打上退出标记并递增会话版本号 */
+function markLoggedOut(): void {
+  authEpoch++
+  clearToken()
+  uni.setStorageSync(LOGGED_OUT_KEY, '1')
+}
+
+function isLoggedOut(): boolean {
+  try {
+    return !!uni.getStorageSync(LOGGED_OUT_KEY)
+  } catch {
+    return false
+  }
 }
 
 // ── 请求配置类型 ──────────────────────────────────────────────────
@@ -146,7 +179,17 @@ function send<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
         }
 
         // ── 业务层错误（success: false）─────────────────────────
-        const body = res.data as ApiResponse<T>
+        const body = res.data as ApiResponse<T> & { code?: number }
+        // 后端鉴权失败可能以 HTTP 400 + body.code=401 返回，统一按登录失效处理
+        if (body && body.code === 401) {
+          clearToken()
+          if (token) {
+            uni.showToast({ title: '登录已过期，请重新登录', icon: 'none', duration: 2000 })
+          }
+          reject(new Error('Unauthorized'))
+          return
+        }
+
         if (body && body.success === false && showError) {
           uni.showToast({
             title: body.message || '操作失败',
@@ -160,10 +203,16 @@ function send<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
       fail(err) {
         // ── 网络错误（超时 / DNS 失败等）─────────────────────────
         console.error('[request] 网络请求失败:', err)
+        const errMsg = err?.errMsg || ''
+        const isTimeout = /timeout/i.test(errMsg)
         if (showError) {
-          uni.showToast({ title: '网络异常，请检查网络连接', icon: 'none', duration: 3000 })
+          uni.showToast({
+            title: isTimeout ? '请求超时，请稍后重试' : '网络异常，请检查网络连接',
+            icon: 'none',
+            duration: 3000
+          })
         }
-        reject(new Error(err.errMsg || 'Network Error'))
+        reject(new Error(isTimeout ? 'TIMEOUT' : (errMsg || 'Network Error')))
       }
     })
   })
@@ -185,5 +234,8 @@ export const http = {
   }
 }
 
-// 导出 Token 工具供登录模块使用
-export { setToken, clearToken, getToken }
+// 导出 Token 与会话状态工具供登录模块使用
+export {
+  setToken, clearToken, getToken,
+  getAuthEpoch, markManualLogin, markLoggedOut, isLoggedOut
+}
