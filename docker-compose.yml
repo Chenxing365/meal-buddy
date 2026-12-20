@@ -53,7 +53,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_TRADE_PASSWORD:-}
     volumes:
       - mysql-trade-data:/var/lib/mysql
-      - ./backend/src/main/resources/db/trade-schema.sql:/docker-entrypoint-initdb.d/01-trade.sql:ro
+      - ./mysql/trade-schema.sql:/docker-entrypoint-initdb.d/01-trade.sql:ro
 
   # ── MongoDB 7.x ────────────────────────────────────────────────
   mongodb:

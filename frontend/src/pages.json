@@ -79,14 +79,6 @@
         "navigationBarBackgroundColor": "#FFFFFF",
         "navigationBarTextStyle": "black"
       }
-    },
-    {
-      "path": "pages/index/index",
-      "style": {
-        "navigationBarTitleText": "分布式基础工程 · 联调看板",
-        "navigationBarBackgroundColor": "#0F1117",
-        "navigationBarTextStyle": "white"
-      }
     }
   ],
   "tabBar": {
