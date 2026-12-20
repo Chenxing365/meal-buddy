@@ -84,28 +84,3 @@ npm run dev:h5
 | 个人中心与偏好（`pages/profile/index`） | 登录/注册、昵称、饮食偏好、收藏 | MongoDB `users`、`user_preferences`、`user_favorites` |
 | 商家运营工作台（`pages/merchant/dashboard`） | 菜品维护、核销订单、经营看板 | 菜品写 MongoDB `dishes` 并清 Redis 缓存；核销与统计读写 **MySQL** `orders`、`order_verifications` |
 | 平台管理后台（`pages/admin/index`） | 商户入驻审核、用户启禁用 | MongoDB `merchants`、`users`、`system_logs` |
-
----
-
-## 数据存储演示查询命令
-
-MongoDB / Redis / MySQL 的完整现成查询命令与预期实现效果已单独整理至 **[DATA_STORAGE_DEMO.md](./DATA_STORAGE_DEMO.md)**，方便现场答辩对照演示：
-
-- **MongoDB（`distributed_base`）**：营业门店筛选、热量+口味标签查询、品类聚合、索引与 `explain`、AI 推荐与系统审计日志。
-- **Redis（`DB 0`）**：`cache:dish:*` / `cache:merchant:*` 命中与 300s TTL、`ai:chat:history:*` 对话记忆长度与 24h TTL。
-- **MySQL（`meal_buddy_trade`）**：订单与支付流水对账、明细快照解耦验证、核销凭证防重与四表数量一致性核对。
-
----
-
-## 核心实测摘要
-
-- **MongoDB 8.2.12 三节点副本集故障切换**（隔离回环端口 `52443 / 52444 / 52445`）：停止原主 `localhost:52443` 后约 **13.34 秒**选出新主 `localhost:52445`，故障前后 `w: majority` 写入成功且 `readConcern: majority` 回读 2 条记录完整。
-- **隔离三库并发压测**（`dev` 提交 `e212ff7`，40 家门店 / 20,000 道合成菜品 / JVM 256–512 MiB，每档 1,200 次查询 + 160 条交易）：
-
-| 并发 | 查询 次/s | 查询 P95/ms | 查询错误 | 交易 条/s | 交易 P95/ms | 交易错误 | 下单/支付/核销 P95 (ms) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 54.72 | 32.83 | 0/1200 | 14.97 | 93.96 | 0/160 | 38.67 / 36.43 / 37.04 |
-| 8 | 363.81 | 45.40 | 0/1200 | 72.11 | 198.49 | 0/160 | 69.04 / 52.39 / 71.99 |
-| 24 | 563.76 | 100.50 | 0/1200 | 119.37 | 260.92 | 0/160 | 102.42 / 111.83 / 101.83 |
-
-  扣除 16 笔预热交易后，MySQL `orders`、`order_items`、`payments`、`order_verifications` 各净增 **480** 条，全档错误率 **0%**，最终状态均为已核销。
