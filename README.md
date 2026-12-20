@@ -89,73 +89,11 @@ npm run dev:h5
 
 ## 数据存储演示查询命令
 
-### 1. MongoDB（`distributed_base`）
-```javascript
-// 查看营业中的门店
-db.merchants.find({ status: 1 }, { name: 1, category: 1, address: 1 }).sort({ category: 1 })
+MongoDB / Redis / MySQL 的完整现成查询命令与预期实现效果已单独整理至 **[DATA_STORAGE_DEMO.md](./DATA_STORAGE_DEMO.md)**，方便现场答辩对照演示：
 
-// 按口味标签 + 热量上限筛选（减脂模式核心查询）
-db.dishes.find(
-  { status: 1, is_deleted: { $ne: true }, flavor_tags: "川味", calorie: { $lte: 500 } },
-  { name: 1, calorie: 1, flavor_tags: 1, price: 1 }
-).sort({ calorie: 1 })
-
-// 商家品类聚合统计
-db.merchants.aggregate([
-  { $match: { status: 1 } },
-  { $group: { _id: "$category", count: { $sum: 1 } } },
-  { $sort: { _id: 1 } }
-])
-
-// 查看菜品集合索引
-db.dishes.getIndexes()
-```
-
-### 2. Redis（`DB 0`）
-在 H5 点开任意菜品详情（并发送一条 AI 对话）后执行：
-```bash
-# 查看当前缓存键
-KEYS cache:*
-
-# 核对菜品详情缓存是否命中及剩余 TTL（秒，默认 300s）
-EXISTS cache:dish:<dish_id>
-TTL cache:dish:<dish_id>
-
-# 核对 AI 多轮对话短期记忆（List 长度与 24h TTL）
-KEYS ai:*
-LLEN ai:chat:history:<user_id>
-TTL ai:chat:history:<user_id>
-```
-
-### 3. MySQL（`meal_buddy_trade`）
-完成一笔“下单 → 模拟支付 → 商家核销”后执行：
-```sql
--- 订单与支付流水对账
-SELECT o.order_no, o.status, o.total_amount, p.amount AS paid_amount, p.method, p.paid_at
-FROM orders o
-LEFT JOIN payments p ON p.order_id = o.id
-ORDER BY o.created_at DESC
-LIMIT 5;
-
--- 订单明细快照（独立于 MongoDB 当前菜品）
-SELECT order_id, line_no, dish_id, dish_name, unit_price, quantity
-FROM order_items
-ORDER BY order_id DESC, line_no ASC
-LIMIT 10;
-
--- 核销凭证记录
-SELECT order_id, merchant_id, operator_name, verify_type, verified_at
-FROM order_verifications
-ORDER BY verified_at DESC
-LIMIT 5;
-
--- 四表记录数一致性检查
-SELECT
-  (SELECT COUNT(*) FROM orders) AS orders_cnt,
-  (SELECT COUNT(*) FROM order_items) AS items_cnt,
-  (SELECT COUNT(*) FROM payments) AS payments_cnt,
-  (SELECT COUNT(*) FROM order_verifications) AS verify_cnt;
-```
+- **MongoDB（`distributed_base`）**：营业门店筛选、热量+口味标签查询、品类聚合、索引与 `explain`、AI 推荐与系统审计日志。
+- **Redis（`DB 0`）**：`cache:dish:*` / `cache:merchant:*` 命中与 300s TTL、`ai:chat:history:*` 对话记忆长度与 24h TTL。
+- **MySQL（`meal_buddy_trade`）**：订单与支付流水对账、明细快照解耦验证、核销凭证防重与四表数量一致性核对。
 
 ---
 
