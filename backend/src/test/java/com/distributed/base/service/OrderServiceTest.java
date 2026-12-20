@@ -31,10 +31,7 @@ class OrderServiceTest {
     private OrderRepository orderRepository;
 
     @Mock
-    private VerifyRecordRepository verifyRecordRepository;
-
-    @Mock
-    private DeliveryRecordRepository deliveryRecordRepository;
+    private DeliverySyncService deliverySync;
 
     @Mock
     private MerchantRepository merchantRepository;
@@ -52,13 +49,28 @@ class OrderServiceTest {
     void setUp() {
         orderService = new OrderServiceImpl(
                 orderRepository,
-                verifyRecordRepository,
-                deliveryRecordRepository,
+                deliverySync,
                 merchantRepository,
                 dishRepository,
                 systemService
         );
         systemIntegrationWs = new SystemIntegrationWsImpl(systemService);
+    }
+
+    @Test
+    void detailAllowsBuyerAndStoreOwnerOnly() {
+        Order order = Order.builder().id("order").userId("buyer").merchantId("shop")
+                .pickupCode("123456").build();
+        Merchant shop = Merchant.builder().id("shop").userId("merchant").name("测试门店").build();
+        when(orderRepository.findById("order")).thenReturn(Optional.of(order));
+        when(merchantRepository.findById("shop")).thenReturn(Optional.of(shop));
+
+        assertEquals("123456", orderService.getOrderDetail("buyer", "order").getPickupCode());
+        assertEquals("测试门店", orderService.getOrderDetail("merchant", "order").getMerchantName());
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> orderService.getOrderDetail("other", "order"));
+        assertEquals(404, denied.getCode());
+        assertEquals("订单不存在", denied.getMessage());
     }
 
     @Test
@@ -127,7 +139,7 @@ class OrderServiceTest {
                 .build();
 
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+        when(orderRepository.pay(eq(order), any())).thenReturn(true);
 
         OrderPayResponse payResp = orderService.payOrder(userId, orderId);
 
@@ -166,7 +178,7 @@ class OrderServiceTest {
     }
 
     @Test
-    @DisplayName("阶段验收标准1与3：输入正确核销码成功核销(status=3)，写入verify_records且SOAP通道可查到审计日志")
+    @DisplayName("阶段验收标准1与3：输入正确核销码成功核销(status=3)，写入 MySQL 核销记录且SOAP通道可查到审计日志")
     void testVerifyOrderSuccess() {
         String merchantUserId = "u_merchant_owner_1";
         String merchantId = "m_shop_1";
@@ -190,7 +202,7 @@ class OrderServiceTest {
 
         when(merchantRepository.findByUserId(merchantUserId)).thenReturn(Optional.of(merchant));
         when(orderRepository.findByPickupCodeAndMerchantId(pickupCode, merchantId)).thenReturn(Optional.of(order));
-        when(verifyRecordRepository.existsByOrderId(orderId)).thenReturn(false);
+        when(orderRepository.verify(any(VerifyRecord.class))).thenReturn(true);
 
         VerifyRequest req = VerifyRequest.builder()
                 .pickupCode(pickupCode)
@@ -205,15 +217,11 @@ class OrderServiceTest {
         assertEquals("极客能量轻食屋", resp.getOperator());
         assertEquals("订单核销成功！", resp.getMessage());
 
-        // 验证写入核销记录集合
+        // 验证核销事务接收到正确的订单及操作人
         ArgumentCaptor<VerifyRecord> recordCaptor = ArgumentCaptor.forClass(VerifyRecord.class);
-        verify(verifyRecordRepository).save(recordCaptor.capture());
+        verify(orderRepository).verify(recordCaptor.capture());
         assertEquals(orderId, recordCaptor.getValue().getOrderId());
         assertEquals(merchantId, recordCaptor.getValue().getMerchantId());
-
-        // 验证订单状态流转为 3-已核销
-        assertEquals(3, order.getStatus());
-        verify(orderRepository).save(order);
 
         // 验证全链路系统运维日志记录
         verify(systemService).saveLog(eq("ORDER"), eq("VERIFY"), eq(merchantUserId), contains("订单核销成功"), eq("MERCHANT"));
@@ -267,7 +275,7 @@ class OrderServiceTest {
         assertEquals(400, ex.getCode());
 
         // 验证拦截未重复保存核销记录
-        verify(verifyRecordRepository, never()).save(any());
+        verify(orderRepository, never()).verify(any());
     }
 
     @Test
@@ -286,13 +294,10 @@ class OrderServiceTest {
         Order o2 = Order.builder().id("o2").merchantId(merchantId).totalAmount(50.0).status(3).build(); // 已核销
         Order o3 = Order.builder().id("o3").merchantId(merchantId).totalAmount(20.0).status(0).build(); // 待支付(不计入营收)
 
-        VerifyRecord v1 = VerifyRecord.builder().id("v1").orderId("o2").build();
-
         when(merchantRepository.findByUserId(merchantUserId)).thenReturn(Optional.of(merchant));
         when(orderRepository.findByMerchantIdAndCreatedAtBetween(eq(merchantId), any(), any()))
                 .thenReturn(List.of(o1, o2, o3));
-        when(verifyRecordRepository.findByMerchantIdAndVerifiedAtBetween(eq(merchantId), any(), any()))
-                .thenReturn(List.of(v1));
+        when(orderRepository.countVerifications(eq(merchantId), any(), any())).thenReturn(1L);
         when(orderRepository.countByMerchantId(merchantId)).thenReturn(100L);
 
         MerchantDashboardResponse dashboard = orderService.getMerchantDashboard(merchantUserId);

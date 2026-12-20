@@ -4,6 +4,7 @@ import com.distributed.base.dto.*;
 import com.distributed.base.entity.*;
 import com.distributed.base.exception.BusinessException;
 import com.distributed.base.repository.*;
+import com.distributed.base.service.DeliverySyncService;
 import com.distributed.base.service.OrderService;
 import com.distributed.base.service.SystemService;
 import lombok.RequiredArgsConstructor;
@@ -12,16 +13,14 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * 订单交易履约与核销服务实现
@@ -32,14 +31,12 @@ import java.util.stream.Collectors;
 public class OrderServiceImpl implements OrderService {
 
     private final OrderRepository orderRepository;
-    private final VerifyRecordRepository verifyRecordRepository;
-    private final DeliveryRecordRepository deliveryRecordRepository;
+    private final DeliverySyncService deliverySync;
     private final MerchantRepository merchantRepository;
     private final DishRepository dishRepository;
     private final SystemService systemService;
 
     @Override
-    @Transactional
     public OrderResponse createOrder(String userId, OrderCreateRequest req) {
         log.info("[OrderService] 创建订单: userId={}, merchantId={}, fulfillType={}", userId, req.getMerchantId(), req.getFulfillType());
 
@@ -51,7 +48,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         List<OrderItem> orderItems = new ArrayList<>();
-        double totalAmount = 0.0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
 
         for (OrderItemRequest itemReq : req.getItems()) {
             Dish dish = dishRepository.findByIdAndIsDeletedFalse(itemReq.getDishId())
@@ -69,25 +66,18 @@ public class OrderServiceImpl implements OrderService {
                     ? dish.getMemberPrice()
                     : dish.getPrice();
 
-            double lineTotal = BigDecimal.valueOf(itemPrice)
-                    .multiply(BigDecimal.valueOf(itemReq.getQuantity()))
-                    .setScale(2, RoundingMode.HALF_UP)
-                    .doubleValue();
-
-            totalAmount += lineTotal;
+            BigDecimal unitPrice = BigDecimal.valueOf(itemPrice).setScale(2, RoundingMode.HALF_UP);
+            totalAmount = totalAmount.add(unitPrice.multiply(BigDecimal.valueOf(itemReq.getQuantity())));
 
             orderItems.add(OrderItem.builder()
                     .dishId(dish.getId())
                     .name(dish.getName())
-                    .price(itemPrice)
+                    .price(unitPrice.doubleValue())
                     .quantity(itemReq.getQuantity())
                     .build());
         }
 
-        // 生成唯一订单号 ORD + yyyyMMddHHmmss + 4位随机数
-        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-        String randomSuffix = String.format("%04d", new Random().nextInt(10000));
-        String orderNo = "ORD" + timestamp + randomSuffix;
+        String orderNo = "ORD" + UUID.randomUUID().toString().replace("-", "");
 
         // 生成 6 位随机核销码（仅限自提 1 或堂食 2）
         String pickupCode = null;
@@ -101,31 +91,24 @@ public class OrderServiceImpl implements OrderService {
                 .merchantId(req.getMerchantId())
                 .fulfillType(req.getFulfillType())
                 .items(orderItems)
-                .totalAmount(BigDecimal.valueOf(totalAmount).setScale(2, RoundingMode.HALF_UP).doubleValue())
+                .totalAmount(totalAmount.doubleValue())
                 .status(0) // 0-待支付
                 .address(req.getAddress())
                 .pickupCode(pickupCode)
                 .build();
 
-        Order saved = orderRepository.save(order);
+        Order saved = saveWithPickupCode(order);
 
-        // 如果是外卖订单，初始化配送单
-        if (req.getFulfillType() == 0) {
-            DeliveryRecord delivery = DeliveryRecord.builder()
-                    .orderId(saved.getId())
-                    .deliveryStatus(0) // 0-待接单
-                    .address(req.getAddress())
-                    .build();
-            deliveryRecordRepository.save(delivery);
+        if (saved.getFulfillType() == 0) {
+            deliverySync.sync(saved.getId());
         }
 
-        systemService.saveLog("ORDER", "CREATE", userId, "创建订单: orderNo=" + orderNo + ", total=" + totalAmount, "CLIENT");
+        logTradeOperation("CREATE", userId, "创建订单: orderNo=" + orderNo + ", total=" + totalAmount, "CLIENT");
 
         return toOrderResponse(saved, merchant.getName());
     }
 
     @Override
-    @Transactional
     public OrderPayResponse payOrder(String userId, String orderId) {
         log.info("[OrderService] 模拟订单支付: userId={}, orderId={}", userId, orderId);
 
@@ -136,41 +119,46 @@ public class OrderServiceImpl implements OrderService {
             throw new BusinessException(403, "无权支付他人名下的订单");
         }
 
-        if (order.getStatus() != 0) {
+        boolean paidNow = false;
+        if (order.getStatus() == 0) {
+            LocalDateTime now = LocalDateTime.now();
+            paidNow = orderRepository.pay(order, now);
+            if (paidNow) {
+                order.setStatus(1);
+                order.setPaymentTime(now);
+            } else {
+                order = orderRepository.findById(orderId)
+                        .orElseThrow(() -> new BusinessException(404, "订单不存在"));
+            }
+        }
+        if (order.getPaymentTime() == null || order.getStatus() < 1 || order.getStatus() > 4) {
             throw new BusinessException(400, "订单状态不支持支付（当前状态：" + getStatusDesc(order.getStatus()) + "）");
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        order.setStatus(1); // 1-已支付
-        order.setPaymentTime(now);
-        order.setUpdatedAt(now);
-        orderRepository.save(order);
-
-        // 外卖订单自动流转为待骑手接单/配送中
         if (order.getFulfillType() == 0) {
-            deliveryRecordRepository.findByOrderId(orderId).ifPresent(d -> {
-                d.setDeliveryStatus(1); // 1-配送中
-                d.setUpdatedAt(now);
-                deliveryRecordRepository.save(d);
-            });
+            deliverySync.sync(order.getId());
         }
-
-        // 记录系统运维日志与原子计数
-        systemService.saveLog("ORDER", "PAY", userId, "订单模拟支付成功: orderNo=" + order.getOrderNo() + ", amount=" + order.getTotalAmount(), "CLIENT");
-        systemService.incrementCounter();
+        if (paidNow) {
+            logTradeOperation("PAY", userId, "订单模拟支付成功: orderNo=" + order.getOrderNo()
+                    + ", amount=" + order.getTotalAmount(), "CLIENT");
+            try {
+                systemService.incrementCounter();
+            } catch (RuntimeException e) {
+                log.warn("支付已提交，运维计数更新失败: orderId={}", orderId, e);
+            }
+        }
 
         return OrderPayResponse.builder()
                 .orderId(order.getId())
                 .orderNo(order.getOrderNo())
                 .status(order.getStatus())
                 .totalAmount(order.getTotalAmount())
-                .paymentTime(now)
+                .paymentTime(order.getPaymentTime())
                 .pickupCode(order.getPickupCode())
                 .build();
     }
 
     @Override
-    @Transactional
     public VerifyResponse verifyOrder(String merchantUserId, VerifyRequest req) {
         log.info("[OrderService] 商家执行订单核销: merchantUserId={}, pickupCode={}", merchantUserId, req.getPickupCode());
 
@@ -191,7 +179,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         // 幂等防重检查：检查订单状态与唯一核销记录
-        if (order.getStatus() == 3 || verifyRecordRepository.existsByOrderId(order.getId())) {
+        if (order.getStatus() == 3) {
             systemService.saveLog("ORDER", "VERIFY", merchantUserId, "核销失败：订单已核销，拦截重复操作 [orderNo=" + order.getOrderNo() + "]", "MERCHANT");
             throw new BusinessException(400, "该订单已核销，请勿重复核销");
         }
@@ -202,7 +190,7 @@ public class OrderServiceImpl implements OrderService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        // 1. 写入核销记录集合 verify_records
+        // 核销记录与订单状态在 MySQL 同事务提交
         VerifyRecord verifyRecord = VerifyRecord.builder()
                 .orderId(order.getId())
                 .merchantId(merchant.getId())
@@ -210,15 +198,12 @@ public class OrderServiceImpl implements OrderService {
                 .verifyType(req.getVerifyType() != null ? req.getVerifyType() : 1)
                 .verifiedAt(now)
                 .build();
-        verifyRecordRepository.save(verifyRecord);
-
-        // 2. 更新订单状态为 3-已核销
-        order.setStatus(3);
-        order.setUpdatedAt(now);
-        orderRepository.save(order);
+        if (!orderRepository.verify(verifyRecord)) {
+            throw new BusinessException(400, "订单状态已变化或不是可核销订单，请刷新后重试");
+        }
 
         // 3. 记录全链路日志
-        systemService.saveLog("ORDER", "VERIFY", merchantUserId, "订单核销成功: orderNo=" + order.getOrderNo() + ", pickupCode=" + req.getPickupCode(), "MERCHANT");
+        logTradeOperation("VERIFY", merchantUserId, "订单核销成功: orderNo=" + order.getOrderNo(), "MERCHANT");
 
         return VerifyResponse.builder()
                 .orderId(order.getId())
@@ -237,6 +222,10 @@ public class OrderServiceImpl implements OrderService {
                 .orElseThrow(() -> new BusinessException(404, "订单不存在"));
 
         Merchant merchant = merchantRepository.findById(order.getMerchantId()).orElse(null);
+        if (userId == null || (!userId.equals(order.getUserId())
+                && (merchant == null || !userId.equals(merchant.getUserId())))) {
+            throw new BusinessException(404, "订单不存在");
+        }
         String merchantName = merchant != null ? merchant.getName() : "未知门店";
 
         return toOrderResponse(order, merchantName);
@@ -273,14 +262,13 @@ public class OrderServiceImpl implements OrderService {
         LocalDateTime endOfDay = LocalDate.now().atTime(LocalTime.MAX);
 
         List<Order> todayOrders = orderRepository.findByMerchantIdAndCreatedAtBetween(merchant.getId(), startOfDay, endOfDay);
-        List<VerifyRecord> todayVerifies = verifyRecordRepository.findByMerchantIdAndVerifiedAtBetween(merchant.getId(), startOfDay, endOfDay);
 
         long todayOrderCount = todayOrders.size();
         double todayRevenue = todayOrders.stream()
                 .filter(o -> o.getStatus() >= 1 && o.getStatus() <= 4)
                 .mapToDouble(Order::getTotalAmount)
                 .sum();
-        long todayVerifiedCount = todayVerifies.size();
+        long todayVerifiedCount = orderRepository.countVerifications(merchant.getId(), startOfDay, endOfDay);
 
         double verifyRate = todayOrderCount > 0
                 ? BigDecimal.valueOf((double) todayVerifiedCount / todayOrderCount)
@@ -298,6 +286,27 @@ public class OrderServiceImpl implements OrderService {
                 .todayVerifyRate(verifyRate)
                 .totalOrderCount(totalOrderCount)
                 .build();
+    }
+
+    private Order saveWithPickupCode(Order order) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return orderRepository.save(order);
+            } catch (DuplicateKeyException e) {
+                if (order.getPickupCode() == null || attempt >= 2) {
+                    throw e;
+                }
+                order.setPickupCode(String.format("%06d", java.util.concurrent.ThreadLocalRandom.current().nextInt(1000000)));
+            }
+        }
+    }
+
+    private void logTradeOperation(String action, String userId, String content, String source) {
+        try {
+            systemService.saveLog("ORDER", action, userId, content, source);
+        } catch (RuntimeException e) {
+            log.warn("交易已提交，运维日志写入失败: action={}, {}", action, content, e);
+        }
     }
 
     private OrderResponse toOrderResponse(Order o, String merchantName) {

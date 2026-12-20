@@ -4,6 +4,8 @@ import com.distributed.base.dto.*;
 import com.distributed.base.entity.User;
 import com.distributed.base.entity.UserPreference;
 import com.distributed.base.exception.BusinessException;
+import com.distributed.base.repository.FavoriteRepository;
+import com.distributed.base.repository.PreferenceWriter;
 import com.distributed.base.repository.UserPreferenceRepository;
 import com.distributed.base.repository.UserRepository;
 import com.distributed.base.service.UserService;
@@ -14,16 +16,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Optional;
 import java.util.Set;
 
@@ -40,10 +39,8 @@ public class UserServiceImpl implements UserService {
     private final PasswordEncoder passwordEncoder;
     private final AesUtil aesUtil;
     private final JwtUtil jwtUtil;
-    private final RedisTemplate<String, Object> redisTemplate;
-
-    private static final String PREF_CACHE_PREFIX = "user:preference:";
-    private static final String FAVORITE_CACHE_PREFIX = "user:favorites:";
+    private final PreferenceWriter preferenceWriter;
+    private final FavoriteRepository favorites;
 
     @Override
     @Transactional
@@ -83,7 +80,6 @@ public class UserServiceImpl implements UserService {
         userPreferenceRepository.save(preference);
 
         // 写入 Redis 偏好缓存 7 天
-        cachePreference(savedUser.getId(), toDto(preference));
 
         log.info("[UserService] 用户注册成功: userId={}", savedUser.getId());
         return toUserResponse(savedUser, req.getPhone());
@@ -144,56 +140,13 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserPreferenceDto getPreferences(String userId) {
-        String cacheKey = PREF_CACHE_PREFIX + userId;
-        try {
-            Object cached = redisTemplate.opsForValue().get(cacheKey);
-            if (cached instanceof UserPreferenceDto dto) {
-                return dto;
-            }
-        } catch (Exception e) {
-            log.warn("[UserService] 读取偏好缓存异常: {}", e.getMessage());
-        }
-
-        UserPreference preference = userPreferenceRepository.findByUserId(userId)
-                .orElseGet(() -> {
-                    UserPreference init = UserPreference.builder()
-                            .userId(userId)
-                            .recommendMode("normal")
-                            .calorieLimit(800)
-                            .build();
-                    return userPreferenceRepository.save(init);
-                });
-
-        UserPreferenceDto dto = toDto(preference);
-        cachePreference(userId, dto);
-        return dto;
+        return toDto(userPreferenceRepository.findByUserId(userId)
+                .orElseGet(() -> preferenceWriter.update(userId, UserPreferenceDto.builder().build())));
     }
 
     @Override
     public UserPreferenceDto updatePreferences(String userId, UserPreferenceDto req) {
-        UserPreference preference = userPreferenceRepository.findByUserId(userId)
-                .orElseGet(() -> UserPreference.builder().userId(userId).build());
-
-        if (StringUtils.hasText(req.getRecommendMode())) {
-            preference.setRecommendMode(req.getRecommendMode());
-        }
-        if (req.getFlavorTags() != null) {
-            preference.setFlavorTags(req.getFlavorTags());
-        }
-        if (req.getCalorieLimit() != null) {
-            preference.setCalorieLimit(req.getCalorieLimit());
-        }
-        if (req.getAllergyTags() != null) {
-            preference.setAllergyTags(req.getAllergyTags());
-        }
-        preference.setUpdatedAt(LocalDateTime.now());
-
-        UserPreference saved = userPreferenceRepository.save(preference);
-        UserPreferenceDto dto = toDto(saved);
-
-        // 刷新 Redis 缓存
-        cachePreference(userId, dto);
-        return dto;
+        return toDto(preferenceWriter.update(userId, req));
     }
 
     @Override
@@ -201,31 +154,12 @@ public class UserServiceImpl implements UserService {
         if (!StringUtils.hasText(type) || !StringUtils.hasText(targetId)) {
             throw new BusinessException(400, "参数错误：收藏类型与目标ID不能为空");
         }
-        String cacheKey = FAVORITE_CACHE_PREFIX + userId + ":" + type;
-        Boolean isMember = redisTemplate.opsForSet().isMember(cacheKey, targetId);
-        if (Boolean.TRUE.equals(isMember)) {
-            redisTemplate.opsForSet().remove(cacheKey, targetId);
-            return false;
-        } else {
-            redisTemplate.opsForSet().add(cacheKey, targetId);
-            return true;
-        }
+        return favorites.toggle(userId, type, targetId);
     }
 
     @Override
     public Set<String> getFavorites(String userId, String type, int page, int size) {
-        String cacheKey = FAVORITE_CACHE_PREFIX + userId + ":" + type;
-        Set<Object> members = redisTemplate.opsForSet().members(cacheKey);
-        if (members == null || members.isEmpty()) {
-            return Collections.emptySet();
-        }
-        Set<String> result = new java.util.LinkedHashSet<>();
-        for (Object item : members) {
-            if (item != null) {
-                result.add(item.toString());
-            }
-        }
-        return result;
+        return favorites.find(userId, type);
     }
 
     @Override
@@ -261,14 +195,6 @@ public class UserServiceImpl implements UserService {
         userRepository.save(user);
     }
 
-    private void cachePreference(String userId, UserPreferenceDto dto) {
-        try {
-            String cacheKey = PREF_CACHE_PREFIX + userId;
-            redisTemplate.opsForValue().set(cacheKey, dto, Duration.ofDays(7));
-        } catch (Exception e) {
-            log.warn("[UserService] 写入偏好缓存失败: {}", e.getMessage());
-        }
-    }
 
     private UserResponse toUserResponse(User user, String plainPhone) {
         return UserResponse.builder()

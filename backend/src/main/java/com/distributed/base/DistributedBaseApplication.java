@@ -3,6 +3,7 @@ package com.distributed.base;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.data.mongodb.config.EnableMongoAuditing;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 分布式基础工程启动类
@@ -13,6 +14,7 @@ import org.springframework.data.mongodb.config.EnableMongoAuditing;
  * 生产部署：mvn package -Pprod && java -jar target/distributed-base-*.jar
  */
 @EnableMongoAuditing
+@EnableScheduling
 @SpringBootApplication
 public class DistributedBaseApplication {
 

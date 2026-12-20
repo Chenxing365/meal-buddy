@@ -7,7 +7,6 @@ import lombok.NoArgsConstructor;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
@@ -17,9 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 订单交易主文档实体
+ * 订单交易模型
  *
- * <p>对应 MongoDB 集合：{@code orders}
+ * <p>正常交易写入 MySQL。MongoDB 映射仅供历史数据导入。
  */
 @Data
 @Builder
@@ -35,17 +34,14 @@ public class Order implements Serializable {
     private String id;
 
     /** 全局唯一业务订单号（例如 ORD20261103...） */
-    @Indexed(unique = true)
     @Field("order_no")
     private String orderNo;
 
     /** 下单买家用户 ID */
-    @Indexed
     @Field("user_id")
     private String userId;
 
     /** 接单商家门店 ID */
-    @Indexed
     @Field("merchant_id")
     private String merchantId;
 
@@ -64,7 +60,6 @@ public class Order implements Serializable {
 
     /** 状态机：0-待支付，1-已支付，2-配送中，3-已核销，4-已完成，5-已取消 */
     @Builder.Default
-    @Indexed
     @Field("status")
     private Integer status = 0;
 
@@ -73,7 +68,6 @@ public class Order implements Serializable {
     private String address;
 
     /** 6 位自提/堂食核销码（核销后置空或标记失效） */
-    @Indexed
     @Field("pickup_code")
     private String pickupCode;
 
