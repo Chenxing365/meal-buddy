@@ -36,6 +36,21 @@
         >
           {{ submitting ? '登录中…' : (authMode === 'login' ? '登 录' : '注 册 并 登 录') }}
         </button>
+
+        <!-- 仅本地开发环境显示演示账号名（不含密码） -->
+        <view v-if="isDev && authMode === 'login'" class="demo-account-hint">
+          <text class="demo-hint-title">本地演示账号（密码请自行输入）：</text>
+          <view class="demo-account-tags">
+            <text
+              v-for="acc in demoAccounts"
+              :key="acc.username"
+              class="demo-account-tag"
+              @tap="authForm.username = acc.username"
+            >
+              {{ acc.label }}：{{ acc.username }}
+            </text>
+          </view>
+        </view>
       </view>
     </view>
 
@@ -137,28 +152,6 @@
         </view>
       </view>
 
-      <!-- 管理员账号快速切换（Role=9 运营数据） -->
-      <view class="food-card admin-switch-card" v-if="userInfo?.role !== 9">
-        <view class="admin-switch-header">
-          <text class="admin-switch-title">🔑 切换管理员账号</text>
-          <text class="admin-switch-sub">切换至 admin 账号可查看完整平台运营数据</text>
-        </view>
-        <button
-          class="btn-admin-switch"
-          :loading="switchingAdmin"
-          :disabled="switchingAdmin"
-          @tap="switchToAdmin"
-        >
-          {{ switchingAdmin ? '切换中...' : '一键切换至 admin 账号' }}
-        </button>
-      </view>
-      <view class="food-card admin-switch-card" v-else>
-        <view class="admin-active-hint">
-          <text class="admin-active-icon">✅</text>
-          <text class="admin-active-text">当前已是管理员账号（Role: 9），可正常查看全平台运营数据</text>
-        </view>
-      </view>
-
       <!-- 退出登录按钮 -->
       <button class="logout-btn" @tap="handleLogout">退出当前账号</button>
     </view>
@@ -179,11 +172,18 @@ import {
   type UserPreferences 
 } from '@/api/user'
 
+const isDev = import.meta.env.DEV
+const demoAccounts = [
+  { label: '买家', username: 'buyer' },
+  { label: '轻食商家', username: 'shop' },
+  { label: '川菜商家', username: 'shop_chuan' },
+  { label: '粤菜商家', username: 'shop_yue' },
+  { label: '管理员', username: 'admin' }
+]
 const isLoggedIn = ref(false)
 const authMode = ref<'login' | 'register'>('login')
 const submitting = ref(false)
 const authError = ref('')
-const switchingAdmin = ref(false)
 
 const authForm = ref({
   username: '',
@@ -319,27 +319,6 @@ function getRoleDesc(role?: number): string {
 
 function navigateTo(url: string) {
   uni.navigateTo({ url })
-}
-
-async function switchToAdmin() {
-  uni.showModal({
-    title: '切换管理员账号',
-    content: '将切换至 admin 账号（Role=9），可查看完整平台运营数据。确认继续？',
-    success: async (res) => {
-      if (!res.confirm) return
-      switchingAdmin.value = true
-      try {
-        await login({ username: 'admin', password: 'MealBuddy@2026' })
-        await checkLogin()
-        uni.showToast({ title: '已切换至管理员账号 ✓', icon: 'success' })
-      } catch (e) {
-        const msg = (e as Error).message || '切换失败，请确认服务器 admin 账号已初始化'
-        uni.showToast({ title: msg, icon: 'none', duration: 3000 })
-      } finally {
-        switchingAdmin.value = false
-      }
-    }
-  })
 }
 </script>
 
@@ -494,50 +473,31 @@ async function switchToAdmin() {
   border: none;
 }
 
-.admin-switch-card {
-  padding: 28rpx;
+.demo-account-hint {
   margin-top: 24rpx;
-  background: linear-gradient(135deg, #F0FDF4 0%, #ECFDF5 100%);
-  border: 1rpx solid #A7F3D0;
+  padding: 18rpx 20rpx;
+  background: #F8FAFC;
+  border: 1rpx dashed #CBD5E1;
+  border-radius: 14rpx;
 }
-.admin-switch-header {
-  margin-bottom: 20rpx;
-}
-.admin-switch-title {
-  font-size: 28rpx;
-  font-weight: 700;
-  color: #065F46;
+.demo-hint-title {
   display: block;
-  margin-bottom: 6rpx;
-}
-.admin-switch-sub {
   font-size: 22rpx;
-  color: #047857;
-  line-height: 1.6;
+  color: #64748B;
+  margin-bottom: 12rpx;
 }
-.btn-admin-switch {
-  background: #10B981;
-  color: #FFFFFF;
-  font-size: 26rpx;
-  font-weight: 700;
-  border-radius: 999rpx;
-  padding: 14rpx 0;
-  width: 100%;
-  border: none;
-}
-.admin-active-hint {
+.demo-account-tags {
   display: flex;
-  align-items: center;
-  gap: 12rpx;
+  flex-wrap: wrap;
+  gap: 10rpx;
 }
-.admin-active-icon {
-  font-size: 36rpx;
-}
-.admin-active-text {
-  font-size: 24rpx;
-  color: #065F46;
-  line-height: 1.6;
-  flex: 1;
+.demo-account-tag {
+  font-size: 22rpx;
+  color: #334155;
+  background: #FFFFFF;
+  border: 1rpx solid #E2E8F0;
+  border-radius: 999rpx;
+  padding: 6rpx 16rpx;
 }
 </style>
 

@@ -6,9 +6,6 @@
         <text class="location-icon">📍</text>
         <text class="location-text">天府软件园 · 研发中心</text>
       </view>
-      <view class="debug-entry" v-if="isAdmin" @tap="navigateTo('/pages/index/index')">
-        <text>⚡ 联调看板</text>
-      </view>
     </view>
 
     <!-- AI 推荐模式切换 -->
